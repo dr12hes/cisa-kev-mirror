@@ -1,0 +1,47 @@
+name: Mirror CISA KEV
+
+# Daily mirror of CISA's known_exploited_vulnerabilities.json. CISA fronts
+# the canonical feed behind Akamai which IP-bans many cloud egress ASNs
+# (Hetzner, OVH, etc.) regardless of User-Agent. This workflow runs on
+# GitHub-hosted ubuntu-latest (Azure residential-class IPs, not blocked)
+# and republishes the JSON as the single asset of the `latest` release —
+# downloadable without authentication because this repo is public.
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch CISA KEV
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          curl -sSf -o out/cisa_kev.json \
+            "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+          python3 -c "
+          import json
+          d = json.load(open('out/cisa_kev.json'))
+          n = len(d.get('vulnerabilities', []))
+          assert n > 0, 'no vulnerabilities in feed'
+          print(f'fetched {n} entries; catalogVersion={d.get(\"catalogVersion\")}')
+          "
+
+      - name: Publish to `latest` release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create latest \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "CISA KEV (latest)" \
+              --notes "Auto-refreshed daily. Single asset cisa_kev.json overwritten on each run."
+          fi
+          gh release upload latest out/cisa_kev.json --repo "$GITHUB_REPOSITORY" --clobber
